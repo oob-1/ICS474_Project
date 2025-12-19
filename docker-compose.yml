@@ -1,0 +1,93 @@
+services:
+    # Messaging layer (Kafka)
+    zookeeper:
+        image: confluentinc/cp-zookeeper:7.5.2
+        container_name: zookeeper
+        environment:
+            ZOOKEEPER_CLIENT_PORT: 2181
+            ZOOKEEPER_TICK_TIME: 2000
+        ports:
+            - "2181:2181"
+
+    kafka:
+        image: confluentinc/cp-kafka:7.5.2
+        container_name: kafka
+        depends_on:
+            - zookeeper
+        ports:
+            - "9092:9092"
+        environment:
+            KAFKA_BROKER_ID: 1
+            KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+            KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+            KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+            KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+
+    # Storage layer (PostgreSQL)
+    postgres:
+        image: postgres:15
+        container_name: postgres
+        environment:
+            POSTGRES_USER: ics474
+            POSTGRES_PASSWORD: ics474
+            POSTGRES_DB: sensordb
+        ports:
+            - "5432:5432"
+        volumes:
+            - postgres_data:/var/lib/postgresql/data
+            - ./db/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql
+
+
+    # Source #1: Temperature/Humidity sensors
+    data-streamer:
+        build: ./data-streamer
+        container_name: data-streamer
+        depends_on:
+            - kafka
+        environment:
+            - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+
+    # Source #2: Air-quality sensors (different schema + different topic)
+    airq-streamer:
+        build: ./airq-streamer
+        container_name: airq-streamer
+        depends_on:
+            - kafka
+        environment:
+            - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+
+
+    # Stream processor (Spark)
+    spark-processor:
+        build: ./spark-processor
+        container_name: spark-processor
+        depends_on:
+            - kafka
+            - postgres
+        environment:
+            - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+            - TEMP_TOPIC=sensor_readings
+            - AIR_TOPIC=air_quality_readings
+            - POSTGRES_HOST=postgres
+            - POSTGRES_DB=sensordb
+            - POSTGRES_USER=ics474
+            - POSTGRES_PASSWORD=ics474
+
+
+    # Visualization (Streamlit)
+    dashboard:
+        build: ./dashboard
+        container_name: dashboard
+        depends_on:
+            - postgres
+        environment:
+            - DB_HOST=postgres
+            - DB_USER=ics474
+            - DB_PASSWORD=ics474
+            - DB_NAME=sensordb
+        ports:
+            - "8501:8501"
+
+volumes:
+    postgres_data:
